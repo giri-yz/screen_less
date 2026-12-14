@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">FocusGuard</string>
+    <string name="a11y_label">FocusGuard blocker</string>
+    <string name="a11y_description">Detects which app is open so FocusGuard can close apps that have reached their daily limit. It does not read screen content or what you type.</string>
+</resources>
