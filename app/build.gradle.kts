@@ -15,7 +15,25 @@ android {
         versionName = "1.1"
     }
 
+    // Fixed signing key (from GitHub secrets) so updates install over the old version.
+    // Without the secrets the normal debug key is used.
+    val ksFile = file("focusguard.keystore")
+    val ksPass = System.getenv("KEYSTORE_PASSWORD")
+    if (ksFile.exists() && !ksPass.isNullOrEmpty()) {
+        signingConfigs {
+            create("fixed") {
+                storeFile = ksFile
+                storePassword = ksPass
+                keyAlias = "focusguard"
+                keyPassword = ksPass
+            }
+        }
+    }
+
     buildTypes {
+        getByName("debug") {
+            signingConfigs.findByName("fixed")?.let { signingConfig = it }
+        }
         release { isMinifyEnabled = false }
     }
     compileOptions {
