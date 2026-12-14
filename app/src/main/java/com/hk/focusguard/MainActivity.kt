@@ -32,7 +32,7 @@ data class AppRow(
     val pendingMin: Int?,
 )
 
-private class Loaded(val total: Long, val week: LongArray, val rows: List<AppRow>)
+private class Loaded(val total: Long, val week: LongArray, val rows: List<AppRow>, val reels: Map<String, Int>)
 
 class MainActivity : Activity() {
     private val exec = Executors.newSingleThreadExecutor()
@@ -42,6 +42,9 @@ class MainActivity : Activity() {
     private lateinit var totalText: TextView
     private lateinit var chart: WeekChartView
     private lateinit var permBox: LinearLayout
+    private lateinit var reelsCount: TextView
+    private lateinit var reelsBreakdown: TextView
+    private lateinit var notchValue: TextView
 
     // -1 = no limit, 0 = block completely, else minutes per day
     private val presets = intArrayOf(-1, 0, 15, 30, 45, 60, 90, 120, 180)
@@ -59,6 +62,8 @@ class MainActivity : Activity() {
         header.addView(totalText)
         chart = WeekChartView(this)
         header.addView(chart, LinearLayout.LayoutParams(MATCH, dp(150)).apply { topMargin = dp(12) })
+        header.addView(buildReelsCard())
+        header.addView(buildNotchRow())
         permBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         header.addView(permBox)
         header.addView(tv("Tap an app to set a daily limit", 14f, MUTED).apply {
@@ -104,8 +109,10 @@ class MainActivity : Activity() {
                     "App info → ⋮ menu → Allow restricted settings, then try again.",
             ) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
         }
+        notchValue.text = notchModeName(LimitStore.overlayMode(this))
         if (!hasUsage) {
             totalText.text = "—"
+            showReels(ReelStore.today(this))
             return
         }
         exec.execute {
@@ -117,6 +124,7 @@ class MainActivity : Activity() {
                 rows.clear()
                 rows.addAll(data.rows)
                 rowAdapter.notifyDataSetChanged()
+                showReels(data.reels)
             }
         }
     }
@@ -155,7 +163,68 @@ class MainActivity : Activity() {
                 .thenByDescending { it.usedMs }
                 .thenBy { it.label.lowercase() }
         )
-        return Loaded(week[6], week, list)
+        return Loaded(week[6], week, list, ReelStore.today(this))
+    }
+
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+        background = GradientDrawable().apply {
+            setColor(CARD)
+            cornerRadius = dp(14).toFloat()
+        }
+        layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) }
+    }
+
+    private fun buildReelsCard(): View {
+        val c = card()
+        c.addView(tv("Reels & Shorts swiped today", 13f, MUTED))
+        reelsCount = tv("0", 30f, Color.WHITE, bold = true)
+        c.addView(reelsCount)
+        reelsBreakdown = tv("Open Instagram Reels or YouTube Shorts to start counting", 13f, MUTED)
+        c.addView(reelsBreakdown)
+        return c
+    }
+
+    private fun showReels(reels: Map<String, Int>) {
+        reelsCount.text = reels.values.sum().toString()
+        reelsBreakdown.text = if (reels.isEmpty()) "Open Instagram Reels or YouTube Shorts to start counting"
+        else reels.entries.sortedByDescending { it.value }
+            .joinToString(" · ") { "${ReelStore.APPS[it.key] ?: it.key} ${it.value}" }
+    }
+
+    private fun notchModeName(mode: Int): String = when (mode) {
+        0 -> "Off"
+        2 -> "Always"
+        else -> "In reels apps"
+    }
+
+    private fun buildNotchRow(): View {
+        val c = card()
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(tv("Counter near camera notch", 15f, Color.WHITE, bold = true))
+        col.addView(tv("Shows ▶ reels count and time around the camera", 12f, MUTED))
+        row.addView(col, LinearLayout.LayoutParams(0, WRAP, 1f))
+        notchValue = tv("", 14f, ACCENT, bold = true)
+        row.addView(notchValue)
+        c.addView(row)
+        c.setOnClickListener {
+            val names = arrayOf("Off", "In reels apps", "Always")
+            AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Counter near camera notch")
+                .setSingleChoiceItems(names, LimitStore.overlayMode(this)) { d, which ->
+                    LimitStore.setOverlayMode(this, which)
+                    notchValue.text = notchModeName(which)
+                    BlockerService.instance?.updateOverlay(refreshTime = true)
+                    d.dismiss()
+                }
+                .show()
+        }
+        return c
     }
 
     private fun isAccessibilityOn(): Boolean {

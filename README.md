@@ -7,6 +7,9 @@
 - **Hard block:** when you reach a limit, the app closes right away and a full-screen wall stays until midnight. There is no snooze.
 - **Hard mode:** you can tighten a limit at any time, but loosening or removing one only takes effect tomorrow
 - Shows a warning 5 minutes before you reach a limit
+- **Reels & Shorts counter:** counts swipes in Instagram, YouTube Shorts, Facebook, Snapchat, Moj, Josh, ShareChat and TikTok
+- **Notch pill:** a small black pill around the front camera showing ▶ reels count and time (Off / In reels apps / Always)
+- **Encrypted storage:** all data is stored in one AES-256-GCM encrypted file, with the key kept in the Android Keystore. The app has no internet permission.
 
 ## Get the APK (no Android Studio needed)
 1. Create a new GitHub repository and push this folder to it
@@ -25,6 +28,9 @@ Or open the folder in **Android Studio** and press Run with your phone plugged i
 ## Honest limits
 The blocker can't stop you from turning off its accessibility service or uninstalling the app. That is an Android restriction, and only a device-owner (MDM) app could prevent it. The block only resets at midnight.
 
+## How the reels counter works
+A reels or shorts player shows one full-screen video at a time. FocusGuard counts a swipe when a vertical scroll settles on a single new item. Feeds show several posts at once, so they are ignored. It uses only scroll positions and never reads what is on screen. It is a heuristic, so the count can be slightly off if an app changes its layout.
+
 ## Code map
 | File | Purpose |
 |---|---|
@@ -34,3 +40,6 @@ The blocker can't stop you from turning off its accessibility service or uninsta
 | `BlockActivity.kt` | The full-screen "Time's up" wall |
 | `MainActivity.kt` | Dashboard, permissions and limit picker |
 | `WeekChartView.kt` | 7-day bar chart |
+| `SecureStore.kt` | Encrypted storage (Android Keystore + AES-GCM) |
+| `ReelStore.kt` | Daily reels and shorts counts |
+| `NotchOverlay.kt` | The pill around the camera notch |
