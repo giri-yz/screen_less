@@ -467,6 +467,8 @@ private fun ReelsCard(d: DashData) {
                 }
             }
         }
+        Spacer(Modifier.height(10.dp))
+        Text("Detector: ${BlockerService.detectorStatus}", color = Fg.Muted.copy(alpha = 0.7f), fontSize = 11.sp)
     }
 }
 

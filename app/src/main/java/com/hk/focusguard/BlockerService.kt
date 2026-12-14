@@ -2,23 +2,31 @@ package com.hk.focusguard
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
-import kotlin.math.abs
 
 /**
  * - Kicks you out of an app once its daily limit is used up.
- * - Counts reels / shorts swipes from scroll events (it never reads screen content).
+ * - Counts reels / shorts: it finds the full-screen video pager and counts each time a
+ *   different page fills the screen. It only looks at the size of on-screen elements,
+ *   never at text, images or anything you type.
  * - Drives the pill around the camera notch.
  */
 class BlockerService : AccessibilityService() {
     companion object {
         /** Lets the dashboard refresh the notch pill right after a setting changes. */
         var instance: BlockerService? = null
+            private set
+
+        /** Last result of the reels detector, shown on the dashboard for troubleshooting. */
+        @Volatile
+        var detectorStatus: String = "Waiting for a reels app"
             private set
     }
 
@@ -30,10 +38,27 @@ class BlockerService : AccessibilityService() {
     private var overlay: NotchOverlay? = null
     private var timeText = ""
 
-    // Reel swipe detection state
-    private var reelPkg: String? = null
-    private var reelIndex = -1
-    private var lastSwipeAt = 0L
+    // Reel detection: identity of the page currently filling the pager
+    private var pageId: Int? = null
+    private val bounds = Rect()
+    private val childBounds = Rect()
+
+    // While a reels app is open, look for a page change every 0.7 s
+    private val pagePoll = object : Runnable {
+        override fun run() {
+            val p = currentPkg
+            if (p != null && p in ReelStore.APPS) {
+                checkPage(p)
+                handler.postDelayed(this, 700L)
+            }
+        }
+    }
+
+    // After a scroll, check again once the swipe has settled
+    private val settleCheck = Runnable {
+        val p = currentPkg
+        if (p != null && p in ReelStore.APPS) checkPage(p)
+    }
 
     // Every 15 s: re-check the limit and refresh the time in the pill
     private val tick = object : Runnable {
@@ -68,49 +93,69 @@ class BlockerService : AccessibilityService() {
         val isApp = pkg == packageName || pkg in launchers ||
             packageManager.getLaunchIntentForPackage(pkg) != null
         if (!isApp) return
-        if (pkg != currentPkg) {
-            reelPkg = null
-            reelIndex = -1
-        }
+        if (pkg != currentPkg) pageId = null
         currentPkg = pkg
         check(pkg)
         updateOverlay(refreshTime = true)
+        handler.removeCallbacks(pagePoll)
+        if (pkg in ReelStore.APPS) handler.postDelayed(pagePoll, 700L)
     }
 
     private fun onScrolled(event: AccessibilityEvent) {
         val pkg = event.packageName?.toString() ?: return
         if (pkg !in ReelStore.APPS) return
-        if (!isReelSwipe(pkg, event)) return
-        ReelStore.increment(this, pkg)
-        updateOverlay(refreshTime = false)
+        handler.removeCallbacks(settleCheck)
+        handler.postDelayed(settleCheck, 350L)
     }
 
     /**
-     * A reel/short player shows exactly one full-screen item at a time. So a vertical
-     * scroll that settles on a single visible item with a new index counts as one swipe.
-     * A normal feed shows several items at once, so it is ignored.
-     * Apps that don't report item positions fall back to "scrolled about one screen height".
+     * Finds a scrolling container that covers most of the screen and has one child that
+     * fills it completely: that is a reels/shorts video page. When a different page
+     * fills it than last time, you swiped to a new video. Feeds never have a child that
+     * fills the whole list, so they are ignored.
      */
-    private fun isReelSwipe(pkg: String, e: AccessibilityEvent): Boolean {
-        if (Build.VERSION.SDK_INT >= 28 && abs(e.scrollDeltaX) > abs(e.scrollDeltaY)) return false
-        val from = e.fromIndex
-        val to = e.toIndex
-        if (from >= 0 && to >= 0) {
-            if (to != from) return false
-            val counted = pkg == reelPkg && reelIndex >= 0 && from != reelIndex
-            reelPkg = pkg
-            reelIndex = from
-            return counted
+    private fun checkPage(pkg: String) {
+        val root = try { rootInActiveWindow } catch (e: Exception) { null } ?: return
+        if (root.packageName?.toString() != pkg) return
+        val id = findPageId(root)
+        val app = ReelStore.APPS[pkg] ?: pkg
+        if (id == null) {
+            detectorStatus = "$app · no full-screen video on screen"
+            return
         }
-        if (Build.VERSION.SDK_INT >= 28) {
-            val now = SystemClock.uptimeMillis()
-            val h = resources.displayMetrics.heightPixels
-            if (abs(e.scrollDeltaY) > h * 0.5f && now - lastSwipeAt > 400L) {
-                lastSwipeAt = now
-                return true
+        val prev = pageId
+        pageId = id
+        if (prev != null && prev != id) {
+            ReelStore.increment(this, pkg)
+            updateOverlay(refreshTime = false)
+        }
+        detectorStatus = "$app · video page detected ✓"
+    }
+
+    private fun findPageId(root: AccessibilityNodeInfo): Int? {
+        val screenH = resources.displayMetrics.heightPixels
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 500) {
+            val n = queue.removeFirst()
+            visited++
+            n.getBoundsInScreen(bounds)
+            val cls = n.className?.toString() ?: ""
+            val listLike = n.isScrollable || cls.contains("RecyclerView") || cls.contains("ViewPager")
+            if (listLike && bounds.height() >= screenH * 0.6f) {
+                val h = bounds.height()
+                for (i in 0 until n.childCount) {
+                    val c = n.getChild(i) ?: continue
+                    c.getBoundsInScreen(childBounds)
+                    if (childBounds.height() >= h * 0.9f && childBounds.width() >= bounds.width() * 0.9f) {
+                        return c.hashCode()
+                    }
+                }
             }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
         }
-        return false
+        return null
     }
 
     fun updateOverlay(refreshTime: Boolean) {
@@ -170,6 +215,8 @@ class BlockerService : AccessibilityService() {
 
     override fun onDestroy() {
         handler.removeCallbacks(tick)
+        handler.removeCallbacks(pagePoll)
+        handler.removeCallbacks(settleCheck)
         overlay?.hide()
         instance = null
         super.onDestroy()

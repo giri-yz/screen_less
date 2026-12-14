@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name">FocusGuard</string>
     <string name="a11y_label">FocusGuard blocker</string>
-    <string name="a11y_description">Detects which app is open so FocusGuard can close apps that reached their daily limit, and counts swipes in reels/shorts apps. It cannot read screen content or what you type.</string>
+    <string name="a11y_description">Detects which app is open so FocusGuard can close apps that reached their daily limit, and counts reels/shorts by checking the size of the video list on screen. It never reads text, images or what you type, and FocusGuard has no internet access.</string>
 </resources>

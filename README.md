@@ -29,7 +29,7 @@ Or open the folder in **Android Studio** and press Run with your phone plugged i
 The blocker can't stop you from turning off its accessibility service or uninstalling the app. That is an Android restriction, and only a device-owner (MDM) app could prevent it. The block only resets at midnight.
 
 ## How the reels counter works
-A reels or shorts player shows one full-screen video at a time. FocusGuard counts a swipe when a vertical scroll settles on a single new item. Feeds show several posts at once, so they are ignored. It uses only scroll positions and never reads what is on screen. It is a heuristic, so the count can be slightly off if an app changes its layout.
+A reels or shorts player is a scrolling list where one video page fills the whole list. While a reels app is open, FocusGuard looks for that layout every 0.7 seconds and right after each scroll. It counts one swipe each time a different page fills the screen. Feeds never have one item filling the whole list, so they are ignored. It only checks the size of on-screen elements, never text, images or what you type, and the app has no internet permission. The dashboard shows a "Detector" line to help with troubleshooting.
 
 ## Code map
 | File | Purpose |
