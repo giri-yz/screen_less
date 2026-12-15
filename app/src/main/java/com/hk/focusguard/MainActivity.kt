@@ -1,13 +1,19 @@
 package com.hk.focusguard
 
 import android.content.Context
+import android.Manifest
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -116,7 +122,7 @@ fun isAccessibilityOn(ctx: Context): Boolean {
     val enabled = Settings.Secure.getString(
         ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
     ) ?: return false
-    return enabled.split(':').any { it.startsWith("${ctx.packageName}/") && it.endsWith("BlockerService") }
+    return enabled.split(':').any { it.startsWith("${ctx.packageName}/") && it.endsWith("ReelsCounterService") }
 }
 
 fun loadDash(ctx: Context, hasUsage: Boolean): DashData {
@@ -171,11 +177,22 @@ fun Dashboard(refreshKey: Int) {
     var overlayMode by remember { mutableIntStateOf(1) }
     var sheetRow by remember { mutableStateOf<AppRow?>(null) }
     var reloadTick by remember { mutableIntStateOf(0) }
+    var hasOverlay by remember { mutableStateOf(true) }
+    var batteryOk by remember { mutableStateOf(true) }
+
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
 
     LaunchedEffect(refreshKey, reloadTick) {
         val u = UsageRepo.hasPermission(ctx)
         hasUsage = u
         hasA11y = isAccessibilityOn(ctx)
+        hasOverlay = Settings.canDrawOverlays(ctx)
+        batteryOk = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .isIgnoringBatteryOptimizations(ctx.packageName)
+        if (u) GuardService.start(ctx)
         overlayMode = LimitStore.overlayMode(ctx)
         data = withContext(Dispatchers.IO) { loadDash(ctx, u) }
     }
@@ -202,14 +219,26 @@ fun Dashboard(refreshKey: Int) {
                     ) { ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
                 }
             }
-            if (!hasA11y) {
+            if (!hasOverlay) {
                 item {
                     PermissionCard(
                         step = "STEP 2",
-                        title = "Turn on the blocker",
-                        body = "Accessibility → Installed apps → FocusGuard blocker → On. Greyed out? " +
-                            "App info → ⋮ → Allow restricted settings, then try again.",
-                    ) { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        title = "Allow display over other apps",
+                        body = "Lets FocusGuard show the Time's up screen on top of a blocked app.",
+                    ) {
+                        ctx.startActivity(
+                            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
+                        )
+                    }
+                }
+            }
+            if (hasUsage && hasOverlay && !batteryOk) {
+                item {
+                    PermissionCard(
+                        step = "RECOMMENDED",
+                        title = "Keep the blocker running",
+                        body = "Find FocusGuard and choose Don't optimise / Unrestricted, so your phone doesn't stop the blocker.",
+                    ) { ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
                 }
             }
 
@@ -223,12 +252,14 @@ fun Dashboard(refreshKey: Int) {
             } else {
                 item { HeroCard(d) }
                 item { WeekCard(d.week, d.avg) }
-                item { ReelsCard(d) }
                 item {
-                    NotchCard(overlayMode, d.reels.values.sum(), d.total) { m ->
+                    ReelsCard(d, hasA11y) { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                }
+                item {
+                    NotchCard(overlayMode, d.reels.values.sum(), d.total, hasA11y) { m ->
                         LimitStore.setOverlayMode(ctx, m)
                         overlayMode = m
-                        BlockerService.instance?.updateOverlay(refreshTime = true)
+                        ReelsCounterService.instance?.updateOverlay(refreshTime = true)
                     }
                 }
 
@@ -430,7 +461,7 @@ private fun WeekCard(week: List<Long>, avg: Long) {
 // ---------------------------------------------------------------- reels
 
 @Composable
-private fun ReelsCard(d: DashData) {
+private fun ReelsCard(d: DashData, counterOn: Boolean, openSettings: () -> Unit) {
     val total = d.reels.values.sum()
     FgCard {
         Text("REELS & SHORTS TODAY", color = Fg.Muted, fontSize = 11.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
@@ -467,18 +498,55 @@ private fun ReelsCard(d: DashData) {
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Text("Detector: ${BlockerService.detectorStatus}", color = Fg.Muted.copy(alpha = 0.7f), fontSize = 11.sp)
+        Spacer(Modifier.height(12.dp))
+        if (counterOn) {
+            Text("Detector: ${ReelsCounterService.detectorStatus}", color = Fg.Muted.copy(alpha = 0.7f), fontSize = 11.sp)
+            Spacer(Modifier.height(10.dp))
+            CounterSwitchRow(
+                text = "Counter is ON · Google Pay & UPI apps won't pay while it's on",
+                button = "Turn off",
+                color = Fg.Amber,
+                onClick = openSettings,
+            )
+        } else {
+            CounterSwitchRow(
+                text = "Counter is OFF · turn it on to count reels and show the notch pill. Turn it off again before paying with UPI.",
+                button = "Turn on",
+                color = Fg.Violet,
+                onClick = openSettings,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CounterSwitchRow(text: String, button: String, color: Color, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Fg.Bg).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, color = Fg.Muted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(10.dp))
+        Box(
+            Modifier.clip(RoundedCornerShape(50)).background(color).clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+        ) {
+            Text(button, color = Fg.Bg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
     }
 }
 
 // ---------------------------------------------------------------- notch setting
 
 @Composable
-private fun NotchCard(mode: Int, reels: Int, total: Long, onChange: (Int) -> Unit) {
+private fun NotchCard(mode: Int, reels: Int, total: Long, counterOn: Boolean, onChange: (Int) -> Unit) {
     FgCard {
         Text("Counter near camera", color = Fg.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        Text("A small pill wraps around your front camera", color = Fg.Muted, fontSize = 12.sp)
+        Text(
+            if (counterOn) "A small pill wraps around your front camera"
+            else "Needs the reels counter to be on",
+            color = if (counterOn) Fg.Muted else Fg.Amber, fontSize = 12.sp,
+        )
         Spacer(Modifier.height(14.dp))
         // Preview of the pill
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {

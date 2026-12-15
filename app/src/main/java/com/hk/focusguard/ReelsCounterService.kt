@@ -1,7 +1,6 @@
 package com.hk.focusguard
 
 import android.accessibilityservice.AccessibilityService
-import android.content.Intent
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
@@ -9,19 +8,19 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.Toast
 
 /**
- * - Kicks you out of an app once its daily limit is used up.
+ * Optional add-on (Accessibility). App blocking is done by GuardService instead, so this can be
+ * switched off whenever a payment app needs it.
  * - Counts reels / shorts: it finds the full-screen video pager and counts each time a
  *   different page fills the screen. It only looks at the size of on-screen elements,
  *   never at text, images or anything you type.
  * - Drives the pill around the camera notch.
  */
-class BlockerService : AccessibilityService() {
+class ReelsCounterService : AccessibilityService() {
     companion object {
         /** Lets the dashboard refresh the notch pill right after a setting changes. */
-        var instance: BlockerService? = null
+        var instance: ReelsCounterService? = null
             private set
 
         /** Last result of the reels detector, shown on the dashboard for troubleshooting. */
@@ -33,8 +32,6 @@ class BlockerService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var currentPkg: String? = null
     private var launchers: Set<String> = emptySet()
-    private var lastBlockAt = 0L
-    private val warned = HashSet<String>()
     private var overlay: NotchOverlay? = null
     private var timeText = ""
 
@@ -63,7 +60,6 @@ class BlockerService : AccessibilityService() {
     // Every 15 s: re-check the limit and refresh the time in the pill
     private val tick = object : Runnable {
         override fun run() {
-            currentPkg?.let { check(it) }
             updateOverlay(refreshTime = true)
             handler.postDelayed(this, 15_000L)
         }
@@ -95,7 +91,6 @@ class BlockerService : AccessibilityService() {
         if (!isApp) return
         if (pkg != currentPkg) pageId = null
         currentPkg = pkg
-        check(pkg)
         updateOverlay(refreshTime = true)
         handler.removeCallbacks(pagePoll)
         if (pkg in ReelStore.APPS) handler.postDelayed(pagePoll, 700L)
@@ -177,38 +172,6 @@ class BlockerService : AccessibilityService() {
             } else ""
         }
         ov.show("▶ ${ReelStore.totalToday(this)}", timeText)
-    }
-
-    private fun check(pkg: String) {
-        if (pkg == packageName || pkg in launchers) return
-        val limitMin = LimitStore.get(this, pkg) ?: return
-        if (!UsageRepo.hasPermission(this)) return
-        val used = UsageRepo.usageFor(this, pkg)
-        val limitMs = limitMin * 60_000L
-        if (used >= limitMs) {
-            block(pkg, used, limitMin)
-        } else if (limitMs - used <= 5 * 60_000L) {
-            val key = pkg + LimitStore.today()
-            if (warned.add(key)) {
-                val left = fmtDuration(limitMs - used)
-                Toast.makeText(this, "${appLabel(this, pkg)}: $left left today", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    private fun block(pkg: String, used: Long, limitMin: Int) {
-        val now = System.currentTimeMillis()
-        if (now - lastBlockAt < 800L) return
-        lastBlockAt = now
-        currentPkg = null
-        overlay?.hide()
-        performGlobalAction(GLOBAL_ACTION_HOME)
-        val i = Intent(this, BlockActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-            .putExtra(BlockActivity.EXTRA_PKG, pkg)
-            .putExtra(BlockActivity.EXTRA_USED, used)
-            .putExtra(BlockActivity.EXTRA_LIMIT, limitMin)
-        startActivity(i)
     }
 
     override fun onInterrupt() {}

@@ -36,10 +36,15 @@ A reels or shorts player is a scrolling list where one video page fills the whol
 |---|---|
 | `UsageRepo.kt` | Calculates time per app from raw UsageStats events |
 | `LimitStore.kt` | Stores limits and handles the "loosening starts tomorrow" rule |
-| `BlockerService.kt` | Accessibility service: detects the foreground app and blocks it |
+| `GuardService.kt` | Background blocker: watches the open app through Usage Access and shows the block screen (no Accessibility) |
+| `ReelsCounterService.kt` | Optional Accessibility add-on: reels counter and notch pill |
+| `BootReceiver.kt` | Restarts the blocker after a reboot or update |
 | `BlockActivity.kt` | The full-screen "Time's up" wall |
 | `MainActivity.kt` | Dashboard, permissions and limit picker |
 | `WeekChartView.kt` | 7-day bar chart |
 | `SecureStore.kt` | Encrypted storage (Android Keystore + AES-GCM) |
 | `ReelStore.kt` | Daily reels and shorts counts |
 | `NotchOverlay.kt` | The pill around the camera notch |
+
+## Google Pay and UPI apps
+Google Pay and most UPI and banking apps refuse payments while any downloaded app has Accessibility on. That is why app blocking does not use Accessibility; it runs on Usage Access plus "Display over other apps". Only the optional reels counter uses Accessibility, so turn it off in Settings > Accessibility before paying. Google Pay may also ask you to restart the phone.
