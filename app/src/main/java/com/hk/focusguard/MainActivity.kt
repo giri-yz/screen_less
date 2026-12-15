@@ -118,13 +118,6 @@ class MainActivity : ComponentActivity() {
 
 // ---------------------------------------------------------------- data
 
-fun isAccessibilityOn(ctx: Context): Boolean {
-    val enabled = Settings.Secure.getString(
-        ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-    ) ?: return false
-    return enabled.split(':').any { it.startsWith("${ctx.packageName}/") && it.endsWith("ReelsCounterService") }
-}
-
 fun loadDash(ctx: Context, hasUsage: Boolean): DashData {
     val excluded = UsageRepo.excludedPackages(ctx)
     val today = if (hasUsage) UsageRepo.today(ctx) else emptyMap()
@@ -173,7 +166,6 @@ fun Dashboard(refreshKey: Int) {
     val ctx = LocalContext.current
     var data by remember { mutableStateOf<DashData?>(null) }
     var hasUsage by remember { mutableStateOf(true) }
-    var hasA11y by remember { mutableStateOf(true) }
     var overlayMode by remember { mutableIntStateOf(1) }
     var sheetRow by remember { mutableStateOf<AppRow?>(null) }
     var reloadTick by remember { mutableIntStateOf(0) }
@@ -188,7 +180,6 @@ fun Dashboard(refreshKey: Int) {
     LaunchedEffect(refreshKey, reloadTick) {
         val u = UsageRepo.hasPermission(ctx)
         hasUsage = u
-        hasA11y = isAccessibilityOn(ctx)
         hasOverlay = Settings.canDrawOverlays(ctx)
         batteryOk = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager)
             .isIgnoringBatteryOptimizations(ctx.packageName)
@@ -253,13 +244,13 @@ fun Dashboard(refreshKey: Int) {
                 item { HeroCard(d) }
                 item { WeekCard(d.week, d.avg) }
                 item {
-                    ReelsCard(d, hasA11y) { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    ReelsCard(d)
                 }
                 item {
-                    NotchCard(overlayMode, d.reels.values.sum(), d.total, hasA11y) { m ->
+                    NotchCard(overlayMode, d.reels.values.sum(), d.total, hasOverlay) { m ->
                         LimitStore.setOverlayMode(ctx, m)
                         overlayMode = m
-                        ReelsCounterService.instance?.updateOverlay(refreshTime = true)
+                        GuardService.instance?.updateOverlay(refreshTime = true)
                     }
                 }
 
@@ -461,7 +452,7 @@ private fun WeekCard(week: List<Long>, avg: Long) {
 // ---------------------------------------------------------------- reels
 
 @Composable
-private fun ReelsCard(d: DashData, counterOn: Boolean, openSettings: () -> Unit) {
+private fun ReelsCard(d: DashData) {
     val total = d.reels.values.sum()
     FgCard {
         Text("REELS & SHORTS TODAY", color = Fg.Muted, fontSize = 11.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
@@ -498,54 +489,25 @@ private fun ReelsCard(d: DashData, counterOn: Boolean, openSettings: () -> Unit)
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
-        if (counterOn) {
-            Text("Detector: ${ReelsCounterService.detectorStatus}", color = Fg.Muted.copy(alpha = 0.7f), fontSize = 11.sp)
-            Spacer(Modifier.height(10.dp))
-            CounterSwitchRow(
-                text = "Counter is ON · Google Pay & UPI apps won't pay while it's on",
-                button = "Turn off",
-                color = Fg.Amber,
-                onClick = openSettings,
-            )
-        } else {
-            CounterSwitchRow(
-                text = "Counter is OFF · turn it on to count reels and show the notch pill. Turn it off again before paying with UPI.",
-                button = "Turn on",
-                color = Fg.Violet,
-                onClick = openSettings,
-            )
-        }
-    }
-}
-
-@Composable
-private fun CounterSwitchRow(text: String, button: String, color: Color, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Fg.Bg).padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(text, color = Fg.Muted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.weight(1f))
-        Spacer(Modifier.width(10.dp))
-        Box(
-            Modifier.clip(RoundedCornerShape(50)).background(color).clickable(onClick = onClick)
-                .padding(horizontal = 14.dp, vertical = 8.dp)
-        ) {
-            Text(button, color = Fg.Bg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        }
+        Spacer(Modifier.height(10.dp))
+        Text("Detector: ${GuardService.detectorStatus}", color = Fg.Muted.copy(alpha = 0.7f), fontSize = 11.sp)
+        Text(
+            "Counts each new video that starts playing sound. Videos you watch muted are not counted.",
+            color = Fg.Muted.copy(alpha = 0.7f), fontSize = 11.sp, lineHeight = 15.sp,
+        )
     }
 }
 
 // ---------------------------------------------------------------- notch setting
 
 @Composable
-private fun NotchCard(mode: Int, reels: Int, total: Long, counterOn: Boolean, onChange: (Int) -> Unit) {
+private fun NotchCard(mode: Int, reels: Int, total: Long, canShow: Boolean, onChange: (Int) -> Unit) {
     FgCard {
         Text("Counter near camera", color = Fg.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text(
-            if (counterOn) "A small pill wraps around your front camera"
-            else "Needs the reels counter to be on",
-            color = if (counterOn) Fg.Muted else Fg.Amber, fontSize = 12.sp,
+            if (canShow) "A small pill just under your front camera. Hidden in payment apps."
+            else "Needs Display over other apps (Step 2 above)",
+            color = if (canShow) Fg.Muted else Fg.Amber, fontSize = 12.sp,
         )
         Spacer(Modifier.height(14.dp))
         // Preview of the pill

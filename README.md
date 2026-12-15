@@ -21,23 +21,21 @@ Or open the folder in **Android Studio** and press Run with your phone plugged i
 
 ## First-time setup on the phone
 1. Open FocusGuard, tap **Step 1** and switch on Usage Access for FocusGuard
-2. Tap **Step 2**, then go to Accessibility, then FocusGuard blocker, and turn it On
-   - On Android 13 and later, sideloaded apps get a greyed-out toggle. To fix it: Settings, then Apps, then FocusGuard, then the ⋮ menu, then **Allow restricted settings**. Then turn the toggle on again.
+2. Tap **Step 2** and allow **Display over other apps** for FocusGuard
 3. Optional but recommended: Settings, then Apps, then FocusGuard, then Battery, then **Unrestricted**, so the phone doesn't kill the blocker
 
 ## Honest limits
 The blocker can't stop you from turning off its accessibility service or uninstalling the app. That is an Android restriction, and only a device-owner (MDM) app could prevent it. The block only resets at midnight.
 
 ## How the reels counter works
-A reels or shorts player is a scrolling list where one video page fills the whole list. While a reels app is open, FocusGuard looks for that layout every 0.7 seconds and right after each scroll. It counts one swipe each time a different page fills the screen. Feeds never have one item filling the whole list, so they are ignored. It only checks the size of on-screen elements, never text, images or what you type, and the app has no internet permission. The dashboard shows a "Detector" line to help with troubleshooting.
+FocusGuard uses no Accessibility at all. Every new reel or short starts a new sound player, and Android tells any app when a player starts (never what is playing). While a reels app is open, each new player counts as one video. Videos watched muted are not counted, and pausing then playing again may count once more.
 
 ## Code map
 | File | Purpose |
 |---|---|
 | `UsageRepo.kt` | Calculates time per app from raw UsageStats events |
 | `LimitStore.kt` | Stores limits and handles the "loosening starts tomorrow" rule |
-| `GuardService.kt` | Background blocker: watches the open app through Usage Access and shows the block screen (no Accessibility) |
-| `ReelsCounterService.kt` | Optional Accessibility add-on: reels counter and notch pill |
+| `GuardService.kt` | Background service: app blocking, reels counting from audio players, notch pill (no Accessibility) |
 | `BootReceiver.kt` | Restarts the blocker after a reboot or update |
 | `BlockActivity.kt` | The full-screen "Time's up" wall |
 | `MainActivity.kt` | Dashboard, permissions and limit picker |
@@ -47,4 +45,4 @@ A reels or shorts player is a scrolling list where one video page fills the whol
 | `NotchOverlay.kt` | The pill around the camera notch |
 
 ## Google Pay and UPI apps
-Google Pay and most UPI and banking apps refuse payments while any downloaded app has Accessibility on. That is why app blocking does not use Accessibility; it runs on Usage Access plus "Display over other apps". Only the optional reels counter uses Accessibility, so turn it off in Settings > Accessibility before paying. Google Pay may also ask you to restart the phone.
+Google Pay and most UPI apps refuse payments while any downloaded app has Accessibility on. FocusGuard does not use Accessibility at all, and the notch pill hides itself inside payment apps.
